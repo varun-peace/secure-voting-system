@@ -14,44 +14,81 @@ import { useToast } from '@/hooks/use-toast';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { User, Shield } from 'lucide-react';
+import { useState } from 'react';
+import { sendOtp, verifyOtp } from '@/ai/flows/otp-flow';
 
-const formSchema = z.object({
-  phone: z.string().min(1, { message: 'Phone number is required.' }),
-  password: z.string().min(1, { message: 'Password is required.' }),
+const phoneSchema = z.object({
+  phone: z.string().length(10, { message: 'Phone number must be 10 digits.' }),
+});
+
+const otpSchema = z.object({
+  otp: z.string().length(6, { message: 'OTP must be 6 digits.' }),
 });
 
 function LoginForm({ isAdmin = false }: { isAdmin?: boolean }) {
   const router = useRouter();
-  const { login } = useAuth();
+  const { login, adminLogin } = useAuth();
   const { toast } = useToast();
-  const form = useForm<z.infer<typeof formSchema>>({
-    resolver: zodResolver(formSchema),
-    defaultValues: {
-      phone: isAdmin ? '0000000000' : '',
-      password: isAdmin ? 'admin' : '',
-    },
+  const [isOtpSent, setIsOtpSent] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [phoneNumber, setPhoneNumber] = useState('');
+
+  const phoneForm = useForm<z.infer<typeof phoneSchema>>({
+    resolver: zodResolver(phoneSchema),
+    defaultValues: { phone: isAdmin ? '0000000000' : '' },
   });
 
-  const onSubmit = async (values: z.infer<typeof formSchema>) => {
-    const user = await login(values.phone, values.password);
-    if (user) {
-      toast({
-        title: 'Login Successful',
-        description: `Welcome, ${user.username}! Redirecting...`,
-      });
-      if (user.isAdmin) {
-        router.push('/admin');
-      } else {
+  const otpForm = useForm<z.infer<typeof otpSchema>>({
+    resolver: zodResolver(otpSchema),
+    defaultValues: { otp: '' },
+  });
+
+  const handleSendOtp = async ({ phone }: z.infer<typeof phoneSchema>) => {
+    setIsSubmitting(true);
+    setPhoneNumber(phone);
+    if(isAdmin) {
+      // For admin, we just switch to the password form
+      setIsOtpSent(true);
+    } else {
+      const result = await sendOtp({ phone });
+      toast({ title: result.success ? 'OTP Sent' : 'Error', description: result.message });
+      if (result.success) {
+        setIsOtpSent(true);
+      }
+    }
+    setIsSubmitting(false);
+  };
+
+  const handleVerifyOtp = async ({ otp }: z.infer<typeof otpSchema>) => {
+    setIsSubmitting(true);
+    const result = await verifyOtp({ phone: phoneNumber, otp });
+    if(result.success) {
+      const user = await login(phoneNumber);
+       if (user) {
+        toast({ title: 'Login Successful', description: `Welcome, ${user.username}! Redirecting...` });
         router.push('/dashboard');
+      } else {
+        toast({ variant: 'destructive', title: 'Login Failed', description: 'User not found. Please sign up.' });
       }
     } else {
-      toast({
-        variant: 'destructive',
-        title: 'Login Failed',
-        description: 'Invalid credentials. Please try again.',
-      });
+       toast({ variant: 'destructive', title: 'Login Failed', description: result.message });
     }
+    setIsSubmitting(false);
   };
+
+  const handleAdminLogin = async () => {
+    setIsSubmitting(true);
+    // In a real app, you'd use a secure password, not the OTP value. This is for simulation.
+    const password = otpForm.getValues('otp'); 
+    const user = await adminLogin(phoneNumber, password);
+    if (user) {
+      toast({ title: 'Admin Login Successful', description: 'Redirecting to Admin Panel...' });
+      router.push('/admin');
+    } else {
+      toast({ variant: 'destructive', title: 'Admin Login Failed', description: 'Invalid credentials.' });
+    }
+    setIsSubmitting(false);
+  }
 
   return (
     <Card className="w-full max-w-sm border-none shadow-none">
@@ -61,46 +98,58 @@ function LoginForm({ isAdmin = false }: { isAdmin?: boolean }) {
           {isAdmin ? 'Admin Sign In' : 'User Sign In'}
         </CardTitle>
         <CardDescription>
-          {isAdmin
-            ? 'Access the administrator control panel.'
-            : 'Enter your credentials to access your dashboard.'}
+          {isOtpSent 
+            ? `Enter the ${isAdmin ? 'password' : 'OTP sent'} to your phone.`
+            : `Enter your phone number to ${isAdmin ? 'log in' : 'get an OTP'}.`
+          }
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <FormField
-              control={form.control}
-              name="phone"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Phone Number</FormLabel>
-                  <FormControl>
-                    <Input placeholder={isAdmin ? '0000000000' : '9876543210'} {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="password"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Password</FormLabel>
-                  <FormControl>
-                    <Input type="password" placeholder="••••••••" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <Button type="submit" className="w-full bg-primary hover:bg-primary/90 text-primary-foreground" disabled={form.formState.isSubmitting}>
-              {form.formState.isSubmitting && <Spinner className="mr-2 h-4 w-4" />}
-              Sign In
-            </Button>
-          </form>
-        </Form>
+        {!isOtpSent ? (
+          <Form {...phoneForm}>
+            <form onSubmit={phoneForm.handleSubmit(handleSendOtp)} className="space-y-4">
+              <FormField
+                control={phoneForm.control}
+                name="phone"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Phone Number</FormLabel>
+                    <FormControl>
+                      <Input placeholder={isAdmin ? '0000000000' : '9876543210'} {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <Button type="submit" className="w-full" disabled={isSubmitting}>
+                {isSubmitting && <Spinner className="mr-2 h-4 w-4" />}
+                {isAdmin ? 'Proceed' : 'Send OTP'}
+              </Button>
+            </form>
+          </Form>
+        ) : (
+          <Form {...otpForm}>
+            <form onSubmit={otpForm.handleSubmit(isAdmin ? handleAdminLogin : handleVerifyOtp)} className="space-y-4">
+              <FormField
+                control={otpForm.control}
+                name="otp"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{isAdmin ? 'Password' : 'One-Time Password'}</FormLabel>
+                    <FormControl>
+                       <Input type={isAdmin ? "password" : "text"} placeholder={isAdmin ? "••••••••" : "123456"} {...field} maxLength={isAdmin ? undefined : 6}/>
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <Button type="submit" className="w-full" disabled={isSubmitting}>
+                {isSubmitting && <Spinner className="mr-2 h-4 w-4" />}
+                Sign In
+              </Button>
+            </form>
+          </Form>
+        )}
         {!isAdmin && (
           <div className="mt-4 text-center text-sm">
             Don't have an account?{' '}
@@ -113,6 +162,7 @@ function LoginForm({ isAdmin = false }: { isAdmin?: boolean }) {
     </Card>
   );
 }
+
 
 export default function LoginPage() {
   return (

@@ -1,4 +1,4 @@
-"use client";
+'use client';
 
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
@@ -11,11 +11,14 @@ interface AuthContextType {
   loading: boolean;
   isFaceVerified: boolean;
   hasVoted: boolean;
-  login: (phone: string, password: string) => Promise<User | null>;
+  login: (phone: string) => Promise<User | null>;
+  adminLogin: (phone: string, password: string) => Promise<User | null>;
   signup: (userData: Omit<User, 'id'>) => Promise<boolean>;
   logout: () => void;
   verifyFace: () => void;
-  castVote: () => void;
+  castVote: (pollId: string) => void;
+  hasVotedForPoll: (pollId: string) => boolean;
+  isAadharUnique: (aadhar: string) => Promise<boolean>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -24,7 +27,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [isFaceVerified, setIsFaceVerified] = useState(false);
-  const [hasVoted, setHasVoted] = useState(false);
+  // This state now tracks votes per poll
+  const [votes, setVotes] = useState<Record<string, boolean>>({});
   const router = useRouter();
   const { toast } = useToast();
 
@@ -34,8 +38,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (storedUser) {
         const parsedUser: User = JSON.parse(storedUser);
         setUser(parsedUser);
-        const storedVoted = localStorage.getItem(`voted_${parsedUser.id}`);
-        setHasVoted(!!storedVoted);
+        // Load votes from localStorage
+        const storedVotes = localStorage.getItem(`votes_${parsedUser.id}`);
+        if(storedVotes) {
+          setVotes(JSON.parse(storedVotes));
+        }
       }
     } catch (error) {
       console.error("Failed to parse user from localStorage", error);
@@ -45,37 +52,60 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const login = async (phone: string, password: string): Promise<User | null> => {
-    const foundUser = mockUsers.find(u => u.phone === phone && u.password === password);
+  const login = async (phone: string): Promise<User | null> => {
+    const foundUser = mockUsers.find(u => u.phone === phone && !u.isAdmin);
     if (foundUser) {
       const { password: _, ...userToStore } = foundUser;
       setUser(userToStore);
       localStorage.setItem('securevote-user', JSON.stringify(userToStore));
-      const storedVoted = localStorage.getItem(`voted_${userToStore.id}`);
-      setHasVoted(!!storedVoted);
-      setIsFaceVerified(false);
+      const storedVotes = localStorage.getItem(`votes_${userToStore.id}`);
+      setVotes(storedVotes ? JSON.parse(storedVotes) : {});
+      setIsFaceVerified(false); // require face verification on each login
       return userToStore;
     }
     return null;
   };
 
-  const signup = async (userData: Omit<User, 'id'>): Promise<boolean> => {
-    // In a real app, you'd save this to a DB. Here we just simulate login.
-    const newUser: User = { id: `user-${Date.now()}`, ...userData };
+  const adminLogin = async (phone: string, password: string): Promise<User | null> => {
+    const foundUser = mockUsers.find(u => u.phone === phone && u.password === password && u.isAdmin);
+    if (foundUser) {
+      const { password: _, ...userToStore } = foundUser;
+      setUser(userToStore);
+      localStorage.setItem('securevote-user', JSON.stringify(userToStore));
+      setVotes({}); // Admins don't vote
+      setIsFaceVerified(true); // Admins don't need face verification
+      return userToStore;
+    }
+    return null;
+  };
+
+
+  const signup = async (userData: Omit<User, 'id' | 'password'>): Promise<boolean> => {
+    if (mockUsers.some(u => u.phone === userData.phone)) {
+      return false; // User with this phone already exists
+    }
+     if (mockUsers.some(u => u.aadhar === userData.aadhar)) {
+      return false; // User with this aadhar already exists
+    }
+
+    const newUser: User = { id: `user-${Date.now()}`, password: '', ...userData };
     const { password, ...userToStore } = newUser;
     setUser(userToStore);
     localStorage.setItem('securevote-user', JSON.stringify(userToStore));
-    mockUsers.push(newUser); // Add to mock data for session
+    mockUsers.push(newUser); 
     setIsFaceVerified(false);
-    setHasVoted(false);
+    setVotes({});
     return true;
   };
 
   const logout = () => {
     setUser(null);
     setIsFaceVerified(false);
-    setHasVoted(false);
+    setVotes({});
     localStorage.removeItem('securevote-user');
+    if (user) {
+      localStorage.removeItem(`votes_${user.id}`);
+    }
     router.push('/login');
   };
 
@@ -83,14 +113,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setIsFaceVerified(true);
   };
   
-  const castVote = () => {
+  const castVote = (pollId: string) => {
     if (user) {
-      setHasVoted(true);
-      localStorage.setItem(`voted_${user.id}`, 'true');
+      const newVotes = { ...votes, [pollId]: true };
+      setVotes(newVotes);
+      localStorage.setItem(`votes_${user.id}`, JSON.stringify(newVotes));
     }
   };
 
-  const value = { user, loading, login, signup, logout, isFaceVerified, verifyFace, hasVoted, castVote };
+  const hasVotedForPoll = (pollId: string) => {
+    return votes[pollId] || false;
+  };
+
+  const isAadharUnique = async (aadhar: string): Promise<boolean> => {
+    return !mockUsers.some(u => u.aadhar === aadhar);
+  };
+
+  const value = { user, loading, login, adminLogin, signup, logout, isFaceVerified, verifyFace, castVote, hasVotedForPoll, isAadharUnique, hasVoted: false };
 
   return (
     <AuthContext.Provider value={value}>
