@@ -11,7 +11,7 @@ interface AuthContextType {
   loading: boolean;
   isFaceVerified: boolean;
   hasVoted: boolean;
-  login: (phone: string, password: string) => Promise<boolean>;
+  login: (phone: string, password: string) => Promise<User | null>;
   signup: (userData: Omit<User, 'id'>) => Promise<boolean>;
   logout: () => void;
   verifyFace: () => void;
@@ -45,7 +45,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const login = async (phone: string, password: string): Promise<boolean> => {
+  const login = async (phone: string, password: string): Promise<User | null> => {
     const foundUser = mockUsers.find(u => u.phone === phone && u.password === password);
     if (foundUser) {
       const { password: _, ...userToStore } = foundUser;
@@ -54,9 +54,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const storedVoted = localStorage.getItem(`voted_${userToStore.id}`);
       setHasVoted(!!storedVoted);
       setIsFaceVerified(false);
-      return true;
+      return userToStore;
     }
-    return false;
+    return null;
   };
 
   const signup = async (userData: Omit<User, 'id'>): Promise<boolean> => {

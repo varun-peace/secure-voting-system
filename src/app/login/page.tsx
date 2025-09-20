@@ -31,13 +31,17 @@ export default function LoginPage() {
   });
 
   const onSubmit = async (values: z.infer<typeof formSchema>) => {
-    const success = await login(values.phone, values.password);
-    if (success) {
+    const user = await login(values.phone, values.password);
+    if (user) {
       toast({
         title: 'Login Successful',
         description: 'Redirecting to your dashboard...',
       });
-      router.push('/dashboard');
+      if (user.isAdmin) {
+        router.push('/admin');
+      } else {
+        router.push('/dashboard');
+      }
     } else {
       toast({
         variant: 'destructive',
